@@ -10,6 +10,7 @@ vi.mock('../services/api.js', () => ({
   default: {
     listarJogadores: vi.fn(),
     listarFaccoesOficiais: vi.fn(),
+    cadastrarFaccao: vi.fn(),
     registrarPartida: vi.fn(),
     listarPartidas: vi.fn()
   }
@@ -26,7 +27,10 @@ const FACCOES_OFICIAIS = [
   'Ducado Subterrâneo',
   'Conspiração Corvídea',
   'Senhor das Centenas',
-  'Guardiões de Ferro'
+  'Guardiões de Ferro',
+  'Diáspora Nenúfar',
+  'Conselho Crepuscular',
+  'Patifes'
 ];
 
 const JOGADORES = [
@@ -67,7 +71,7 @@ describe('RegistrarPartida component', () => {
     expect(apiService.listarFaccoesOficiais).toHaveBeenCalledTimes(1);
     const select = screen.getByDisplayValue('Selecione a Facção');
     const nomes = Array.from(select.options).map(o => o.textContent);
-    expect(nomes).toEqual(['Selecione a Facção', ...FACCOES_OFICIAIS]);
+    expect(nomes).toEqual(['Selecione a Facção', ...FACCOES_OFICIAIS, 'Outra facção…']);
   });
 
   it('given a different official list when rendering then shows exactly what the backend sent', async () => {
@@ -78,7 +82,7 @@ describe('RegistrarPartida component', () => {
 
     await screen.findByLabelText('Jogador 1');
     const nomes = Array.from(screen.getByDisplayValue('Selecione a Facção').options).map(o => o.textContent);
-    expect(nomes).toEqual(['Selecione a Facção', 'Malandro', 'Marqueses']);
+    expect(nomes).toEqual(['Selecione a Facção', 'Malandro', 'Marqueses', 'Outra facção…']);
   });
 
   it('given a pending factions request when rendering then shows the loading message', async () => {
@@ -300,5 +304,125 @@ describe('RegistrarPartida component', () => {
     render(<RegistrarPartida />);
 
     expect(await screen.findByText(/Erro ao carregar jogadores: Falha de rede/i)).toBeInTheDocument();
+  });
+  describe('Outra facção', () => {
+    const escolherOutraFaccao = async (user) => {
+      await user.selectOptions(await screen.findByLabelText('Facção do jogador 1'), 'Outra facção…');
+      return screen.getByLabelText('Nova facção do jogador 1');
+    };
+
+    beforeEach(() => {
+      apiService.listarJogadores.mockResolvedValue(JOGADORES);
+    });
+
+    it('when choosing "Outra facção…" then shows the field to register a new faction', async () => {
+      const user = userEvent.setup();
+      render(<RegistrarPartida />);
+
+      const campo = await escolherOutraFaccao(user);
+
+      expect(campo).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Cadastrar facção' })).toBeInTheDocument();
+    });
+
+    it('given a new fan-made name when registering it then reloads the list, selects it and saves the game with it', async () => {
+      // Given
+      const user = userEvent.setup();
+      apiService.cadastrarFaccao.mockResolvedValue({ name: 'Ordem dos Morcegos' });
+      apiService.registrarPartida.mockResolvedValue({ success: true });
+      render(<RegistrarPartida />);
+      await user.selectOptions(await screen.findByLabelText('Jogador 1'), 'Ana');
+      const campo = await escolherOutraFaccao(user);
+      await user.type(campo, '  Ordem dos Morcegos ');
+      apiService.listarFaccoesOficiais.mockResolvedValue([...FACCOES_OFICIAIS, 'Ordem dos Morcegos']);
+
+      // When
+      await user.click(screen.getByRole('button', { name: 'Cadastrar facção' }));
+
+      // Then
+      await waitFor(() => expect(screen.getByLabelText('Facção do jogador 1')).toHaveDisplayValue('Ordem dos Morcegos'));
+      expect(apiService.cadastrarFaccao).toHaveBeenCalledWith('Ordem dos Morcegos');
+      expect(screen.queryByLabelText('Nova facção do jogador 1')).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /Salvar Partida/i }));
+      await waitFor(() => expect(apiService.registrarPartida).toHaveBeenCalledTimes(1));
+      expect(apiService.registrarPartida.mock.calls[0][0].results[0].faction).toBe('Ordem dos Morcegos');
+    });
+
+    it('given a name that already exists with another spelling when registering it then selects the existing faction', async () => {
+      // Given
+      const user = userEvent.setup();
+      apiService.cadastrarFaccao.mockRejectedValue(Object.assign(new Error('Facção já existe: Patifes'), { status: 409 }));
+      render(<RegistrarPartida />);
+      await user.type(await escolherOutraFaccao(user), 'patifes');
+
+      // When
+      await user.click(screen.getByRole('button', { name: 'Cadastrar facção' }));
+
+      // Then
+      await waitFor(() => expect(screen.getByLabelText('Facção do jogador 1')).toHaveDisplayValue('Patifes'));
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('given the backend rejects the name when registering it then shows the message and keeps the field', async () => {
+      // Given
+      const user = userEvent.setup();
+      apiService.cadastrarFaccao.mockRejectedValue(
+        Object.assign(new Error('Nome da facção pode ter no máximo 60 caracteres'), { status: 400 })
+      );
+      render(<RegistrarPartida />);
+      await user.type(await escolherOutraFaccao(user), 'Confraria dos Texugos');
+
+      // When
+      await user.click(screen.getByRole('button', { name: 'Cadastrar facção' }));
+
+      // Then
+      expect(await screen.findByRole('alert')).toHaveTextContent('Nome da facção pode ter no máximo 60 caracteres');
+      expect(screen.getByLabelText('Nova facção do jogador 1')).toHaveValue('Confraria dos Texugos');
+    });
+
+    it('given an empty name when registering it then asks for the name without calling the backend', async () => {
+      // Given
+      const user = userEvent.setup();
+      render(<RegistrarPartida />);
+      await user.type(await escolherOutraFaccao(user), '   ');
+
+      // When
+      await user.click(screen.getByRole('button', { name: 'Cadastrar facção' }));
+
+      // Then
+      expect(await screen.findByRole('alert')).toHaveTextContent('Digite o nome da facção');
+      expect(apiService.cadastrarFaccao).not.toHaveBeenCalled();
+    });
+
+    it('given a typed name when pressing Enter then registers the faction instead of saving the game', async () => {
+      // Given
+      const user = userEvent.setup();
+      apiService.cadastrarFaccao.mockResolvedValue({ name: 'Ordem dos Morcegos' });
+      apiService.listarFaccoesOficiais.mockResolvedValue([...FACCOES_OFICIAIS, 'Ordem dos Morcegos']);
+      render(<RegistrarPartida />);
+      const campo = await escolherOutraFaccao(user);
+
+      // When
+      await user.type(campo, 'Ordem dos Morcegos{Enter}');
+
+      // Then
+      await waitFor(() => expect(apiService.cadastrarFaccao).toHaveBeenCalledWith('Ordem dos Morcegos'));
+      expect(apiService.registrarPartida).not.toHaveBeenCalled();
+    });
+
+    it('given "Outra facção…" still selected when saving then alerts and does not send the game', async () => {
+      // Given
+      const user = userEvent.setup();
+      render(<RegistrarPartida />);
+      await user.selectOptions(await screen.findByLabelText('Jogador 1'), 'Ana');
+      await escolherOutraFaccao(user);
+
+      // When
+      await user.click(screen.getByRole('button', { name: /Salvar Partida/i }));
+
+      // Then
+      expect(window.alert).toHaveBeenCalledWith('⚠️ Cadastre a nova facção ou escolha uma da lista antes de salvar.');
+      expect(apiService.registrarPartida).not.toHaveBeenCalled();
+    });
   });
 });

@@ -18,6 +18,15 @@ const aguardar = (ms = 400) => new Promise(resolve => setTimeout(resolve, ms));
 // Partidas "registradas" no modo mock, para a numeração do dia avançar.
 const partidasMock = [];
 
+// Facções fan-made cadastradas no modo mock ("Outra facção…"), com as regras do backend.
+const faccoesFanMadeMock = [];
+const MAX_NOME_FACCAO = 60;
+const normalizarFaccao = (nome) => String(nome).trim().toLowerCase();
+const catalogoMock = () => [
+  ...MOCK_FACCOES_OFICIAIS,
+  ...[...faccoesFanMadeMock].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))
+];
+
 // "?from=...&to=..." dos dashboards para o período (veja utils/periodo.js).
 // Limite aberto não vai na URL; sem nenhum dos dois, o backend usa todo o histórico.
 const consultaDoPeriodo = (periodo) => {
@@ -225,14 +234,15 @@ export const apiService = {
   },
 
   /**
-   * Lista as facções aceitas pelo backend (a lista oficial)
-   * @returns {Promise} Nomes das facções, na ordem oficial
+   * Lista as facções aceitas pelo backend: as oficiais, na ordem do manual,
+   * seguidas das fan-made cadastradas por quem joga, em ordem alfabética
+   * @returns {Promise} Nomes das facções
    */
   listarFaccoesOficiais: async () => {
     if (USE_MOCK_DATA) {
       console.info('[api] Usando dados estáticos (mock) em listarFaccoesOficiais');
       await aguardar();
-      return [...MOCK_FACCOES_OFICIAIS];
+      return catalogoMock();
     }
 
     try {
@@ -248,6 +258,46 @@ export const apiService = {
       return data;
     } catch (error) {
       console.error('Erro ao listar as facções oficiais:', error);
+      throw error;
+    }
+  },
+
+  /**
+   * Cadastra uma facção fan-made ("Outra facção…" no registro da partida)
+   * @param {string} nome - Nome digitado; o backend tira os espaços das pontas
+   * @returns {Promise} { name } com a grafia gravada
+   * @throws Erro com status 409 se o nome já existe (oficial ou fan-made) e 400 se for inválido
+   */
+  cadastrarFaccao: async (nome) => {
+    if (USE_MOCK_DATA) {
+      console.info('[api] Usando dados estáticos (mock) em cadastrarFaccao', nome);
+      await aguardar();
+      const nomeLimpo = String(nome).trim();
+      if (!nomeLimpo) throw erroHttp(400, 'Nome da facção não pode ser vazio');
+      if (nomeLimpo.length > MAX_NOME_FACCAO) {
+        throw erroHttp(400, `Nome da facção pode ter no máximo ${MAX_NOME_FACCAO} caracteres`);
+      }
+      const existente = catalogoMock().find(f => normalizarFaccao(f) === normalizarFaccao(nomeLimpo));
+      if (existente) throw erroHttp(409, `Facção já existe: ${existente}`);
+      faccoesFanMadeMock.push(nomeLimpo);
+      return { name: nomeLimpo };
+    }
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/factions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: nome })
+      });
+
+      if (!response.ok) {
+        const errorMsg = await response.text();
+        throw erroHttp(response.status, errorMsg || `Erro ${response.status} ao cadastrar a facção`);
+      }
+
+      return await response.json();
+    } catch (error) {
+      console.error('Erro ao cadastrar a facção:', error);
       throw error;
     }
   },
@@ -506,10 +556,10 @@ export const apiService = {
         throw new Error('Data da partida não pode estar no futuro');
       }
       // Mesma validação do backend: ignora maiúsculas e espaços nas pontas, acentos contam
-      const oficiais = MOCK_FACCOES_OFICIAIS.map(f => f.toLowerCase());
+      const aceitas = catalogoMock().map(normalizarFaccao);
       const invalidas = payload.results
         .map(r => String(r.faction).trim())
-        .filter(f => !oficiais.includes(f.toLowerCase()));
+        .filter(f => !aceitas.includes(normalizarFaccao(f)));
       if (invalidas.length > 0) {
         throw new Error(`Facção inválida: ${invalidas.join(', ')}`);
       }

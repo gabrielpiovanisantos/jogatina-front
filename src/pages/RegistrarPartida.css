@@ -56,7 +56,8 @@
 
 .cartao-partida select,
 .cartao-partida input[type="number"],
-.cartao-partida input[type="date"] {
+.cartao-partida input[type="date"],
+.cartao-partida input[type="text"] {
     padding: 8px 10px;
     border: 1px solid #ccc;
     border-radius: 6px;
@@ -108,7 +109,8 @@
 
 .btn-adicionar,
 .btn-salvar,
-.btn-remover {
+.btn-remover,
+.btn-cadastrar-faccao {
     border: none;
     border-radius: 6px;
     font-family: inherit;
@@ -163,4 +165,31 @@
 .btn-remover:focus-visible {
     outline: 2px solid #e8f5e9;
     outline-offset: 2px;
+}
+
+/* "Outra facção…": campo para cadastrar uma facção fan-made */
+.nova-faccao {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 12px;
+}
+
+.nova-faccao input[type="text"] {
+    flex: 1;
+    min-width: 0;
+}
+
+.btn-cadastrar-faccao {
+    padding: 8px 14px;
+    background-color: #5a7d4f;
+}
+
+.btn-cadastrar-faccao:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
+.nova-faccao .erro-mensagem {
+    flex-basis: 100%;
 }

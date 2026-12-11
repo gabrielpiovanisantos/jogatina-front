@@ -3,10 +3,16 @@ import apiService from '../services/api.js';
 import './RegistrarPartida.css';
 import { paraAAAAMMDD, formatarDataBR, intervaloDoDia, dataComHoraAtual } from '../utils/datas.js';
 
+// Valor da opção "Outra facção…": abre o campo para cadastrar uma facção fan-made
+export const OUTRA_FACCAO = '__outra__';
+
+const resultadoVazio = () => ({ playerId: '', faction: '', points: 0, won: false, novaFaccao: '', erroFaccao: null, cadastrando: false });
+const normalizarFaccao = (nome) => String(nome).trim().toLowerCase();
+
 export default function RegistrarPartida() {
     // Jogadores cadastrados no backend (cadastrados ao organizar mesas)
     const [jogadores, setJogadores] = useState([]);
-    // Lista oficial de facções, a mesma que o backend usa para validar a partida.
+    // Facções aceitas pelo backend (oficiais + fan-made), a mesma lista que ele usa para validar a partida.
     // Não há lista fixa de reserva: se ela não carregar, a partida não pode ser registrada.
     const [faccoes, setFaccoes] = useState([]);
     const [carregando, setCarregando] = useState(true);
@@ -64,20 +70,59 @@ export default function RegistrarPartida() {
     }, [dataPartida, partidasSalvas]);
 
     // Estado que guarda a lista de resultados preenchidos na tela
-    const [resultados, setResultados] = useState([
-        { playerId: '', faction: '', points: 0, won: false }
-    ]);
+    const [resultados, setResultados] = useState(() => [resultadoVazio()]);
 
     // Função para adicionar um novo formulário de jogador na tela
     const adicionarJogador = () => {
-        setResultados([...resultados, { playerId: '', faction: '', points: 0, won: false }]);
+        setResultados([...resultados, resultadoVazio()]);
     };
 
-    // Função para atualizar um campo específico de um jogador
-    const atualizarCampo = (index, campo, valor) => {
-        const novosResultados = [...resultados];
-        novosResultados[index][campo] = valor;
-        setResultados(novosResultados);
+    // Função para atualizar campos de um jogador
+    const atualizarResultado = (index, mudancas) => {
+        setResultados(atuais => atuais.map((r, i) => (i === index ? { ...r, ...mudancas } : r)));
+    };
+
+    const atualizarCampo = (index, campo, valor) => atualizarResultado(index, { [campo]: valor });
+
+    // Recarrega a lista do backend; se falhar, acrescenta o nome à lista atual
+    const recarregarFaccoes = async (nomeEsperado) => {
+        try {
+            const lista = await apiService.listarFaccoesOficiais();
+            setFaccoes(lista);
+            return lista;
+        } catch (error) {
+            console.error(error);
+            const lista = faccoes.includes(nomeEsperado) ? faccoes : [...faccoes, nomeEsperado];
+            setFaccoes(lista);
+            return lista;
+        }
+    };
+
+    // "Outra facção…": cadastra a facção digitada e já a seleciona para o jogador
+    const cadastrarFaccao = async (index) => {
+        const nome = resultados[index].novaFaccao.trim();
+        if (!nome) {
+            atualizarResultado(index, { erroFaccao: 'Digite o nome da facção' });
+            return;
+        }
+
+        atualizarResultado(index, { cadastrando: true, erroFaccao: null });
+        try {
+            const { name } = await apiService.cadastrarFaccao(nome);
+            await recarregarFaccoes(name);
+            atualizarResultado(index, { faction: name, novaFaccao: '', cadastrando: false });
+        } catch (error) {
+            if (error.status === 409) {
+                // Já existe (talvez com outra grafia): seleciona a que está no catálogo
+                const lista = await recarregarFaccoes(nome);
+                const existente = lista.find(f => normalizarFaccao(f) === normalizarFaccao(nome));
+                if (existente) {
+                    atualizarResultado(index, { faction: existente, novaFaccao: '', cadastrando: false });
+                    return;
+                }
+            }
+            atualizarResultado(index, { erroFaccao: error.message, cadastrando: false });
+        }
     };
 
     // Função para remover um jogador da lista
@@ -89,6 +134,11 @@ export default function RegistrarPartida() {
     // Função que envia o JSON para o Spring Boot
     const salvarPartida = async (e) => {
         e.preventDefault(); // Evita que a página recarregue
+
+        if (resultados.some(r => r.faction === OUTRA_FACCAO)) {
+            alert('⚠️ Cadastre a nova facção ou escolha uma da lista antes de salvar.');
+            return;
+        }
 
         // Formata os dados para garantir que os tipos estejam corretos para o Kotlin
         const payload = {
@@ -105,7 +155,7 @@ export default function RegistrarPartida() {
             await apiService.registrarPartida(payload);
             alert('🏆 Partida registrada com sucesso!');
             // Reseta o formulário após o sucesso e avança a numeração do dia
-            setResultados([{ playerId: '', faction: '', points: 0, won: false }]);
+            setResultados([resultadoVazio()]);
             setPartidasSalvas(n => n + 1);
         } catch (error) {
             alert(`⚠️ Falha ao registrar partida: ${error.message}`);
@@ -171,15 +221,48 @@ export default function RegistrarPartida() {
 
                             <select
                                 required
+                                aria-label={`Facção do jogador ${index + 1}`}
                                 value={resultado.faction}
-                                onChange={(e) => atualizarCampo(index, 'faction', e.target.value)}
+                                onChange={(e) => atualizarResultado(index, { faction: e.target.value, erroFaccao: null })}
                             >
                                 <option value="">Selecione a Facção</option>
                                 {faccoes.map(f => (
                                     <option key={f} value={f}>{f}</option>
                                 ))}
+                                <option value={OUTRA_FACCAO}>Outra facção…</option>
                             </select>
                         </div>
+
+                        {resultado.faction === OUTRA_FACCAO && (
+                            <div className="nova-faccao">
+                                <input
+                                    type="text"
+                                    aria-label={`Nova facção do jogador ${index + 1}`}
+                                    placeholder="Nome da facção (ex.: uma fan-made)"
+                                    maxLength={60}
+                                    value={resultado.novaFaccao}
+                                    onChange={(e) => atualizarResultado(index, { novaFaccao: e.target.value, erroFaccao: null })}
+                                    onKeyDown={(e) => {
+                                        // Enter cadastra a facção em vez de enviar a partida
+                                        if (e.key === 'Enter') {
+                                            e.preventDefault();
+                                            cadastrarFaccao(index);
+                                        }
+                                    }}
+                                />
+                                <button
+                                    type="button"
+                                    className="btn-cadastrar-faccao"
+                                    disabled={resultado.cadastrando}
+                                    onClick={() => cadastrarFaccao(index)}
+                                >
+                                    {resultado.cadastrando ? 'Cadastrando…' : 'Cadastrar facção'}
+                                </button>
+                                {resultado.erroFaccao && (
+                                    <div className="erro-mensagem" role="alert">⚠️ {resultado.erroFaccao}</div>
+                                )}
+                            </div>
+                        )}
 
                         <div className="linha-pontuacao">
                             <label>

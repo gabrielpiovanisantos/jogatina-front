@@ -40,7 +40,10 @@ export const MOCK_FACCOES_OFICIAIS = [
   'Ducado Subterrâneo',
   'Conspiração Corvídea',
   'Senhor das Centenas',
-  'Guardiões de Ferro'
+  'Guardiões de Ferro',
+  'Diáspora Nenúfar',
+  'Conselho Crepuscular',
+  'Patifes'
 ];
 
 // Mesmo formato de GET /dashboard/factions, já ordenado como o backend faria:

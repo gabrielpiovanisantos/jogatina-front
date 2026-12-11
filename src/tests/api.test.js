@@ -302,6 +302,36 @@ describe('API Service', () => {
     });
   });
 
+  describe('cadastrarFaccao', () => {
+    it('given a new fan-made name when registering it then sends a POST to /api/factions and returns the saved name', async () => {
+      // Given
+      globalThis.fetch.mockResolvedValueOnce({ ok: true, status: 201, json: async () => ({ name: 'Ordem dos Morcegos' }) });
+
+      // When
+      const resultado = await apiService.cadastrarFaccao('Ordem dos Morcegos');
+
+      // Then
+      const [url, opcoes] = globalThis.fetch.mock.calls[0];
+      expect(new URL(url, 'http://base').pathname).toBe('/api/factions');
+      expect(opcoes).toEqual(expect.objectContaining({ method: 'POST' }));
+      expect(JSON.parse(opcoes.body)).toEqual({ name: 'Ordem dos Morcegos' });
+      expect(resultado).toEqual({ name: 'Ordem dos Morcegos' });
+    });
+
+    it('given an existing name when registering it then throws the backend message with status 409', async () => {
+      // Given
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      globalThis.fetch.mockResolvedValueOnce({ ok: false, status: 409, text: async () => 'Facção já existe: Patifes' });
+
+      // When
+      const erro = await apiService.cadastrarFaccao('patifes').catch(e => e);
+
+      // Then
+      expect(erro.message).toBe('Facção já existe: Patifes');
+      expect(erro.status).toBe(409);
+    });
+  });
+
   describe('listarFaccoes', () => {
     it('given faction results when listing factions then sends a GET to /dashboard/factions and returns them', async () => {
       const faccoes = [
